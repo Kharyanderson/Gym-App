@@ -3,12 +3,6 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta name="theme-color" content="#0b78a8">
-<meta name="apple-mobile-web-app-capable" content="yes">
-<meta name="apple-mobile-web-app-status-bar-style" content="default">
-<meta name="apple-mobile-web-app-title" content="Gym Tracker">
-<link rel="manifest" href="manifest.webmanifest">
-<link rel="apple-touch-icon" href="icon-192.png">
 <title>K’s Gym Tracker</title>
 <meta name="claude:search" content="An open-ended four-day gym workout log with dated sessions, a suggested next weight per exercise, progress charts, personal records, estimated one-rep max, a bodyweight chart and deload-week prompts. Illustrated exercise icons, dark and light themes, rest timer and backup export. Similar to Strong or Hevy.">
 <style>
@@ -91,7 +85,7 @@ if(!e.ts){var p=(e.date||"").split("/");e.ts=new Date(+p[2],+p[1]-1,+p[0],12).to
 if(!e.id){e.id="m"+i+Date.parse(e.ts);}});
 return {log:x.log,draft:x.v===2&&x.draft?x.draft:{},bw:x.bw||[],deload:x.deload||0,v:2};}
 try{var r=localStorage.getItem(KEY);if(r){db=mig(JSON.parse(r))||db;}else{var o=localStorage.getItem("gymTrackerV1");if(o){db=mig(JSON.parse(o))||db;}}}catch(e){mem=true;}
-function save(){try{localStorage.setItem(KEY,JSON.stringify(db));}catch(e){mem=true;}}
+function save(){try{localStorage.setItem(KEY,JSON.stringify(db));mem=false;return true;}catch(e){mem=true;return false;}}
 var $=function(i){return document.getElementById(i);};
 function esc(s){return String(s).replace(/[&<>"']/g,function(c){return {"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c];});}
 function toast(m){var t=$("toast");t.textContent=m;t.className="on";clearTimeout(tt);tt=setTimeout(function(){t.className="";},2600);}
@@ -174,7 +168,7 @@ db.log.slice().reverse().forEach(function(l){var i=DAYS.indexOf(l.day);
 h+="<div class='card' style='--h:"+HUES[i<0?0:i]+"'><div class='exh'><span class='badge'>"+ico(kind(PLAN[l.day]?PLAN[l.day][0][0]:""))+"</span><div><h3>"+fmt(l.ts)+"</h3><div class='sub'>"+esc(l.day)+"</div></div></div><p>";
 Object.keys(l.ex).forEach(function(n){h+=esc(n)+": "+l.ex[n].map(function(s){return s.w+"x"+s.r;}).join(", ")+"<br>";});
 h+="</p>"+(l.note?"<p><i>"+esc(l.note)+"</i></p>":"")+"<button class='small' data-del='"+esc(l.id)+"'>"+(armed===l.id?"Tap again to delete":"Delete")+"</button></div>";});
-h+="</div><h4>Backup</h4><div class='row'><button id='exp'>Export backup</button><button id='imp'>Import backup</button></div><textarea id='box' placeholder='Your backup text appears here. To restore, paste a backup here and tap Import backup.'></textarea>";
+h+="</div><h4>Backup and restore</h4><div class='card'><p class='sub'>Save a backup file to Files or iCloud Drive. To restore, choose a previous backup file. Restoring replaces the workout data currently on this device.</p><div class='row'><button class='primary' id='exp'>Download backup file</button><button id='imp'>Restore from file</button></div><input id='backupfile' type='file' accept='.json,application/json' style='display:none' aria-label='Choose gym tracker backup file'></div>";
 $("view").innerHTML=h;}
 function draw(){document.querySelectorAll("nav button").forEach(function(b){b.className=b.dataset.t===tab?"on":"";});({train:train,prog:prog,hist:hist})[tab]();}
 document.querySelector("nav").onclick=function(e){var b=e.target.closest("button"),t=b&&b.dataset.t;if(t){tab=t;draw();window.scrollTo(0,0);}};
@@ -200,21 +194,44 @@ if(arr.length){ex[p[0]]=arr;}});
 if(!any){toast("Enter at least one set first");return;}
 db.log.push({id:Date.now().toString(36),ts:new Date().toISOString(),day:day,ex:ex,note:d.note||""});
 delete db.draft[day];save();sel=nextIdx();toast("Saved with today’s date. Nice work.");train();window.scrollTo(0,0);return;}
-if(t.id==="exp"){$("box").value=JSON.stringify(db);$("box").focus();$("box").select();toast("Backup ready. Copy it and keep it safe.");return;}
-if(t.id==="imp"){try{var x=mig(JSON.parse($("box").value));if(x){db=x;save();sel=nextIdx();hist();toast("Backup restored");}else{toast("That backup text is not valid");}}catch(x2){toast("That backup text is not valid");}}});
+if(t.id==="exp"){
+var payload={app:"ks-gym-tracker",formatVersion:1,exportedAt:new Date().toISOString(),data:db};
+var blob=new Blob([JSON.stringify(payload,null,2)],{type:"application/json"});
+var filename="ks-gym-tracker-backup-"+new Date().toISOString().slice(0,10)+".json";
+var file;
+try{file=new File([blob],filename,{type:"application/json"});}catch(fe){}
+if(file&&navigator.share&&navigator.canShare&&navigator.canShare({files:[file]})){
+ navigator.share({files:[file],title:"K’s Gym Tracker backup",text:"Save this backup in Files or iCloud Drive."}).then(function(){toast("Backup ready to save");}).catch(function(err){if(err&&err.name!=="AbortError"){downloadBackup(blob,filename);}});
+}else{downloadBackup(blob,filename);}
+return;}
+if(t.id==="imp"){$("backupfile").value="";$("backupfile").click();return;}
+});
+function downloadBackup(blob,filename){
+var url=URL.createObjectURL(blob),a=document.createElement("a");a.href=url;a.download=filename;a.style.display="none";document.body.appendChild(a);a.click();a.remove();setTimeout(function(){URL.revokeObjectURL(url);},60000);toast("Backup file created. Save it in Files.");}
+$("view").addEventListener("change",function(e){
+var f=e.target&&e.target.id==="backupfile"?e.target.files&&e.target.files[0]:null;
+if(!f){return;}
+var reader=new FileReader();
+reader.onload=function(){
+ try{
+  var parsed=JSON.parse(String(reader.result||""));
+  var raw=parsed&&parsed.app==="ks-gym-tracker"?parsed.data:parsed;
+  if(!raw||!Array.isArray(raw.log)){throw new Error("Invalid backup");}
+  var restored=mig(raw);
+  if(!restored){throw new Error("Invalid backup");}
+  if(!confirm("Restore this backup? It will replace the workout history and saved drafts currently on this iPhone.")){return;}
+  var previous=db;db=restored;
+  if(!save()){db=previous;toast("Could not save this backup on this device. Your existing data has been kept.");return;}
+  sel=nextIdx();armed="";hist();toast("Backup restored successfully");
+ }catch(err){toast("That file is not a valid Gym Tracker backup");}
+};
+reader.onerror=function(){toast("Could not read that backup file");};
+reader.readAsText(f);
+});
 document.querySelector("nav").innerHTML=[["train","Train","dumb"],["prog","Progress","chart"],["hist","History","clock"]].map(function(a){return "<button data-t='"+a[0]+"'>"+ico(a[2],24)+"<span>"+a[1]+"</span></button>";}).join("");
 $("today").textContent=new Date().toLocaleDateString("en-GB",{weekday:"long",day:"numeric",month:"short"});
 draw();
 if(mem){toast("Saving is blocked in this browser, so use Export backup");}
-</script>
-<script>
-if ("serviceWorker" in navigator) {
-  window.addEventListener("load", function () {
-    navigator.serviceWorker.register("./service-worker.js").catch(function (err) {
-      console.warn("Offline support could not be enabled:", err);
-    });
-  });
-}
 </script>
 </body>
 </html>
